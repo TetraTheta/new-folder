@@ -1,9 +1,10 @@
 // ReSharper disable CppFunctionResultShouldBeUsed
-#include <sstream>
-#include <string>
 #include <exdisp.h>
+#include <filesystem>
 #include <shlobj.h>
 #include <shlwapi.h>
+#include <sstream>
+#include <string>
 #include <windows.h>
 
 #ifdef _MSC_VER
@@ -14,19 +15,24 @@ static std::wstring CreateUniqueFolder(const std::wstring &dir) {
   const std::wstring base = L"새 폴더";
   std::wstring name = base;
   int idx = 1;
+
+  const std::filesystem::path rootPath(dir);
+
   for (;;) { // this is same with 'while (true)'
-    std::wstring path = dir;
-    if (!path.empty() && path.back() != L'\\' && path.back() != L'/')
-      path += L'\\';
-    path += name;
-    if (CreateDirectoryW(path.c_str(), nullptr))
-      return path;
-    if (GetLastError() != ERROR_ALREADY_EXISTS)
-      return L"";
+    std::filesystem::path fullPath = rootPath / name;
+    std::wstring pathStr = fullPath.wstring();
+
+    if (CreateDirectoryW(pathStr.c_str(), nullptr)) return pathStr;
+
+    if (const DWORD error = GetLastError(); error != ERROR_ALREADY_EXISTS) return L"";
+
     ++idx;
     std::wstringstream ss;
     ss << base << L" (" << idx << L")";
     name = ss.str();
+
+    // Prevent infinite loop in weird scenarios
+    if (idx > 1000) return L"";
   }
 }
 
@@ -44,24 +50,19 @@ static void SelectFolderInExplorer(const std::wstring &targetUrl, const std::wst
 #ifdef _MSC_VER
   // ATL-based implementation (MSVC)
   CComPtr<IShellWindows> shellWindows;
-  if (FAILED(::CoCreateInstance(CLSID_ShellWindows, nullptr, CLSCTX_ALL, IID_PPV_ARGS(&shellWindows))))
-    return;
+  if (FAILED(::CoCreateInstance(CLSID_ShellWindows, nullptr, CLSCTX_ALL, IID_PPV_ARGS(&shellWindows)))) return;
 
   long count = 0;
-  if (FAILED(shellWindows->get_Count(&count)) || count <= 0)
-    return;
+  if (FAILED(shellWindows->get_Count(&count)) || count <= 0) return;
 
   for (long i = 0; i < count; ++i) {
     CComVariant idx(i);
     CComPtr<IDispatch> disp;
-    if (FAILED(shellWindows->Item(idx, &disp)) || !disp)
-      continue;
+    if (FAILED(shellWindows->Item(idx, &disp)) || !disp) continue;
     CComPtr<IWebBrowser2> web;
-    if (FAILED(disp->QueryInterface(IID_PPV_ARGS(&web))) || !web)
-      continue;
+    if (FAILED(disp->QueryInterface(IID_PPV_ARGS(&web))) || !web) continue;
     CComBSTR locBstr;
-    if (FAILED(web->get_LocationURL(&locBstr)) || !locBstr)
-      continue;
+    if (FAILED(web->get_LocationURL(&locBstr)) || !locBstr) continue;
     if (_wcsicmp(locBstr, targetUrl.c_str()) == 0) {
       CComPtr<IDispatch> doc;
       if (SUCCEEDED(web->get_Document(&doc)) && doc) {
@@ -86,8 +87,7 @@ static void SelectFolderInExplorer(const std::wstring &targetUrl, const std::wst
 #else
   // Plain COM implementation (MinGW / non-MSVC)
   IShellWindows *shellWindows = nullptr;
-  if (FAILED(CoCreateInstance(CLSID_ShellWindows, nullptr, CLSCTX_ALL, IID_IShellWindows, reinterpret_cast<void **>(&shellWindows))))
-    return;
+  if (FAILED(CoCreateInstance(CLSID_ShellWindows, nullptr, CLSCTX_ALL, IID_IShellWindows, reinterpret_cast<void **>(&shellWindows)))) return;
 
   long count = 0;
   shellWindows->get_Count(&count);
@@ -163,8 +163,7 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR, int nSho
 #endif
 
 int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
-  if (FAILED(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED)))
-    return 0;
+  if (FAILED(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED))) return 0;
 
   int argc = 0;
   const LPWSTR *argv = CommandLineToArgvW(GetCommandLineW(), &argc);
@@ -178,8 +177,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
     targetDir = cwd;
   }
 
-  if (argv)
-    LocalFree(*argv);
+  if (argv) LocalFree(*argv);
 
   const std::wstring newFolderPath = CreateUniqueFolder(targetDir);
   if (newFolderPath.empty()) {
@@ -188,14 +186,14 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
   }
 
   SHChangeNotify(SHCNE_MKDIR, SHCNF_PATH, newFolderPath.c_str(), nullptr);
+
   std::wstring targetUrl;
   if (!PathToFileUrl(targetDir, targetUrl)) {
     CoUninitialize();
     return 0;
   }
 
-  const size_t pos = newFolderPath.find_last_of(L"\\/");
-  const std::wstring leafName = pos == std::wstring::npos ? newFolderPath : newFolderPath.substr(pos + 1);
+  const std::wstring leafName = std::filesystem::path(newFolderPath).filename().wstring();
 
   SelectFolderInExplorer(targetUrl, leafName);
 

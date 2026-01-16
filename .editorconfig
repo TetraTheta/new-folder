@@ -18,7 +18,6 @@ ij_visual_guides = 80,120,250
 ij_wrap_on_typing = false
 
 [*.rs]
-max_line_length = 250
 ij_rust_align_multiline_chained_methods = false
 ij_rust_align_multiline_parameters = true
 ij_rust_align_multiline_parameters_in_calls = true
